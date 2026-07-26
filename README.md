@@ -6,13 +6,15 @@
 
 ## 覆盖范围
 
+- **代码资产库 code/(核心)**:可直接组装的算法积木(卡尔曼+延迟补偿、PID 云台、
+  检测状态机+ROI 跟随提速、单应/画圆轨迹、多带巡线)+ 每板完整可跑 pipeline
+  (打靶云台、矩形跟踪、cv_lite 目标、PnP 单目测距、YOLO),参数带经验初值
 - **三块板**:MaixCAM2、MaixCAM Pro(MaixPy)、立创·庐山派 K230(CanMV MicroPython)
 - **技术栈**:MaixPy 原生视觉 API、板端 OpenCV 混合写法(MaixCAM 系)、
   cv_lite 加速模块(K230)、YOLO 三平台部署链(.mud / .kmodel)
 - **下位机**:TI MSPM0,内置团队默认串口协议(ASCII 帧)与联调流程
 - **真题库**:2017-2026(含 2026 吉林省赛)视觉题的题面指标与已验证路线,
   小车控制题最深覆盖
-- **全流程**:选板 → 原型匹配 → 评分优先最小闭环 → 工程交付 → 联调 → 赛场调参与止损
 
 ## 与参考仓库的关键差异
 
@@ -56,7 +58,8 @@ git clone https://github.com/Dvoid128/Vision-skill.git ~/.claude/skills/nuedc-vi
 ## 仓库结构
 
 ```
-SKILL.md                 主工作流:硬规则、模式路由、平台路由、自检清单
+SKILL.md                 主路由:代码优先原则、平台硬约束、提效套路、自检清单
+code/                    ★主资产:算法积木(algorithms/)+ MaixCAM/K230 完整 pipeline
 references/              11 个按需加载的参考文件(平台 API/真题库/原型/部署链/调试)
 templates/               4 个模板(串口协议/问询/工程结构/赛场清单)
 docs/design.md           设计文档

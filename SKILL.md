@@ -1,109 +1,89 @@
 ---
 name: nuedc-vision
-description: Use when designing, implementing, or debugging NUEDC (电赛) vision projects on MaixCAM2 / MaixCAM Pro (MaixPy) or LCKFB Lushan-Pi K230 (CanMV), including platform selection, car-mounted line following and target servo pipelines, laser aiming gimbals, monocular measurement, YOLO training and deployment (.mud/.kmodel), UART integration with TI MSPM0 lower controllers, field tuning, and contest acceptance testing.
+description: Use when designing, implementing, or debugging NUEDC (电赛) vision projects on MaixCAM2 / MaixCAM Pro (MaixPy) or LCKFB Lushan-Pi K230 (CanMV), including ready-to-adapt pipelines (target servo gimbal, line following, monocular distance, YOLO), algorithm building blocks (Kalman, PID, tracker state machine, homography), platform selection, UART integration with TI MSPM0, and field tuning.
 metadata:
-  short-description: 2026 电赛视觉工程方法(MaixCAM2/Pro + 庐山派 K230,小车方向优先)
+  short-description: 2026 电赛视觉:可跑代码优先(MaixCAM2/Pro + 庐山派 K230,小车方向)
 ---
 
 # nuedc-vision:2026 电赛视觉 Skill
 
-为 2026 全国大学生电子设计竞赛视觉方向定制。硬件:MaixCAM2、MaixCAM Pro、
-立创·庐山派 K230;技术栈:MaixPy、CanMV、cv_lite/OpenCV、YOLO;下位机 TI MSPM0。
-团队主攻**小车控制题**,方案默认向该方向倾斜。
+硬件:MaixCAM2、MaixCAM Pro、立创·庐山派 K230;下位机 TI MSPM0;主攻小车控制题。
 
-## 硬规则
+## 第一原则:代码优先,从模板改,不从零写
 
-1. **平台 API 严格隔离**:MaixCAM 系用 MaixPy 写法(`references/maixpy-api-core.md`),
-   K230 用 CanMV 写法(`references/k230-canmv-api.md`)。生成代码前按对应文件的
-   "高危混写点"自检;官方资料查不到的调用标"待核验",不臆造。
-2. **OpenCV 分平台策略**(团队确认):MaixCAM 系原生 MaixPy 优先(更快),cv2 只在
-   原生做不到时用(白名单见 `references/maixcam-opencv-hybrid.md`);K230 **没有 cv2**,
-   传统视觉优先走 cv_lite(`references/k230-opencv.md`)。
-3. **评分优先**:先读题面与评分表,基础分最小闭环(相机→检测→串口→下位机确认)
-   在目标板独立跑通之前,不写发挥部分。每个功能映射到分值并带关闭开关。
-4. **传统视觉优先**:颜色/几何/编码标记能稳定满足评分就不上 YOLO
-   (2017-2024 全部视觉题传统方案可满分,见真题库)。
-5. **串口协议默认沿用团队约定**(ASCII 帧 X..Y..Z..E + MSPM0,115200,
-   `templates/uart-protocol.md`),不重新发明;题目有特殊要求才在模板上扩展。
-6. **单帧结果不驱动执行**:视觉输出必须过 候选→连续确认→缓存→丢失 状态机;
-   丢失/失联必须有保守动作。
-7. **未实测不称达标**:性能与精度数字区分"官方标称/推算/本队实测",
-   前两者一律标注;帧率与端到端延迟按 `references/debugging-playbook.md` 实测。
-8. **两次失败规则**:同一故障两次修改未解决,停止打补丁,转全链路一致性审查
-   (源码=板上运行的?入口/资源/固件版本/硬件)。
+用户要的是能跑、少走弯路的代码。默认行为:
 
-## 工作模式路由
+1. **先给完整可运行代码,再用三五句话讲关键取舍**。不问一长串问题——缺的信息
+   用经验默认值+代码内注释标注,让用户跑起来再改。只有引脚接线、题面指标这类
+   猜错会烧板/丢分的才必须先问。
+2. **一切检测任务从 `code/` 模板组装**(索引:`code/INDEX.md`):
+   选最接近的 pipeline(打靶云台/矩形跟踪/巡线/cv_lite目标/PnP测距/YOLO)→
+   只换"检测"一段 → 调 CONFIG 区。模板已内置得分结构,禁止裁掉:
+   - `tracker.py` 状态机:单帧误检不动作,coast 顶帧(真题隐含要求)
+   - ROI 跟随:锁定后小窗检测,提速 3~10 倍
+   - `kalman.py`:平滑+丢帧续航+**predict_ahead 延迟补偿**(打运动靶的关键分)
+   - `uart_link.py`:固定周期发送,丢失帧=心跳,MSPM0 可判活
+3. **参数给经验初值,不留"自行调整"空白**:LAB 黑线 [[0,40,-30,30,-30,30]]、
+   云台 PID kp0.08/ki0.002/kd0.02 限幅2°死区2px、状态机 3确认/5丢失、
+   alpha=0.5、打靶分辨率 320、K230 检测 640。必须现场标定的项
+   (阈值/激光静差/延迟/内参)在 CONFIG 区标"现场标定"。
+4. 生成的代码必须自带:FPS 打印、状态可视化、CONFIG 集中区、功能开关——
+   这是调试效率的一半。
 
-**快速验证 / API 问答**(单项测试、语法核对、最小 demo):
-只问板型+固件+涉及引脚,直接给自包含验证代码+预期现象+失败排查。
-不建工程、不设计协议。参照 `templates/task-intake.md` 末节。
+## 平台硬约束(混写=白干,生成前自检)
 
-**新项目**(拿到题面):
-1. 按 `templates/task-intake.md` 收集核心配置(禁令三查:禁摄像头?传感限制?强制主控?)。
-2. 选平台:`references/platform-selection.md`(先淘汰,再按任务匹配)。
-3. 匹配原型与真题:`references/vision-archetypes.md` →
-   `references/nuedc-vision-topics.md` 借同型题指标与已验证路线 → 回到当前题面确认。
-4. 备赛/猜题类咨询读 `references/nuedc-2026-outlook.md`。
-5. 方案:存在真实取舍才给 2~3 套,否则一套推荐+排除理由;高影响项
-   (识别路线/引脚/新增协议字段/模型)等用户确认后再出完整工程。
-6. 交付:按 `templates/project-structure.md` 选档(默认紧凑档单 main.py),
-   联调按 `templates/uart-protocol.md` 五步走。
-7. 赛前/赛场:`templates/field-checklist.md`。
-
-**已有工程接管**(用户给现成代码/板端异常):
-先读代码提取已确认决策(引脚/协议/阈值),保留已验证部分,最小修复;
-固定流程:确认板端实际版本→入口与调用链→最小复现→单根因修复→板端复测。
-故障速查表见 `references/debugging-playbook.md`。
-
-## 平台路由速查
-
-| 场景 | 首选 | 参考文件 |
+| | MaixCAM2/Pro(MaixPy) | 庐山派 K230(CanMV) |
 |---|---|---|
-| 小车巡线+打靶/识别(主线) | MaixCAM Pro(屏+生态+已验证) | maixpy-api-core, vision-archetypes §1§2 |
-| 高帧率找圆/矩形 on K230 | cv_lite(找圆快 20×) | k230-opencv |
-| 复杂语义 YOLO | MaixCAM2(113fps标称)或 K230(云平台快训) | maixcam2-notes, yolo-deployment |
-| 单目测量 | K230 cv_lite PnP 一条龙 / MaixCAM cv2 | k230-opencv, maixcam-opencv-hybrid |
-| MaixCAM2 专属差异与坑 | — | maixcam2-notes |
-| 庐山派板卡/固件/引脚/供电 | — | k230-canmv-api |
+| 取流 | `cam.read()` | `sensor.snapshot()` + try/finally 五步清理 |
+| 主循环 | `while not app.need_exit():` | `while True: os.exitpoint()` |
+| blob 访问 | 下标 `b[0..3]` | 方法 `b.cx()` |
+| OpenCV | 可 `import cv2`(原生优先,cv2 补几何) | **无 cv2**,用 `cv_lite`(找圆快20×) |
+| 串口 | UART1(Pro: A19/A18)/UART4(CAM2: A21/A22),**禁 UART0** | UART2(GPIO11/12)+FPIOA,禁 UART0 |
+| 模型 | .mud(nn.YOLOv5/v8/11/26 按版本) | .kmodel(libs.YOLO+PipeLine,nncase 2.9.0) |
 
-## 视觉路线选择顺序
+细则与坑:`references/maixpy-api-core.md` / `maixcam2-notes.md` /
+`k230-canmv-api.md` / `k230-opencv.md`(cv_lite 全 API+性能表)/
+`maixcam-opencv-hybrid.md`(cv2 白名单)。选板:`references/platform-selection.md`。
 
-颜色/亮点 → find_blobs(LAB)/cv_lite blobs;黑线/边缘 → get_regression+ROI 状态机;
-矩形/圆/已知尺寸 → 几何检测(K230 用 cv_lite)+标定;编码标记 → find_qrcodes/apriltags
-(不可互换,按题要载荷还是位姿);类别语义 → 先确认传统不可行,再按
-`references/yolo-deployment.md` 走训练-转换-部署链(版本矩阵先行)。
-跨帧身份/方向/掩膜:普通框+几何主轴/短时缓存够用时不升级 OBB/分割/跟踪。
+## 提效套路(像被电赛训练过一样的默认动作)
 
-## 代码风格
+- **锁曝光/白平衡再调阈值**(MaixCAM: exp_mode/awb_mode;K230: cv_lite 软件灰度世界
+  白平衡兜底)——阈值漂移是赛场翻车头号原因。
+- **角容差换算**:能否打中先算 atan(容差/距离):2cm@50cm≈2.3°、3cm@1m≈1.7°,
+  低于舵机分辨率就换执行器,别在软件上死磕。
+- **延迟实测**:LED 亮灭法测端到端延迟(debugging-playbook),填进 predict_ahead。
+- **单应优于找点**:打靶取"黑框角点→单应→靶心",比直接找红点稳(红点小/反光会丢)。
+- **分辨率纪律**:闭环 320 起步帧率优先;测量 640 精度优先;YOLO 按模型输入。
+- **传统视觉优先**:2017-2024 全部真题传统方案可满分,YOLO 只留给自然纹理多类目标
+  (2025H 型);部署链 `references/yolo-deployment.md`(在线平台=4小时出模型路径)。
+- 两次修不好就停:转查"电脑代码=板上代码?入口/固件/接线",别打第三个补丁。
 
-- 注释中文,保留 API/标识符/协议字段英文原拼写;只写工程级关键注释
-  (硬件假设、单位/范围、坐标系语义、状态转换原因、降级策略),不逐行复述。
-- 参数集中 CONFIG 区(现场只动这一区);每个得分功能一个布尔开关。
-- MaixPy 主循环 `while not app.need_exit()`;K230 必须 try/finally 五步清理
-  + 循环内 `os.exitpoint()`。
-- 板端路径:MaixCAM 系 /root/,K230 /sdcard/;不出现电脑盘符。
+## 拿到新题时
 
-## 交付前自检
+1. 三查:禁摄像头?(2024H/2026吉E 都禁)传感方式限制?强制 MSPM0?
+2. 查同型真题借指标与路线:`references/nuedc-vision-topics.md`(2017-2026 题面级,
+   小车题最全);原型速查 `references/vision-archetypes.md`;
+   猜题/备赛方向 `references/nuedc-2026-outlook.md`。
+3. 选 code/ 模板开改;协议默认沿用 `templates/uart-protocol.md`(X..Y..Z..E+MSPM0,
+   下位机解析约定已写好),按题加字段。
+4. 联调按协议模板的五步走;赛场按 `templates/field-checklist.md`。
 
-- [ ] import 与 API 属于目标平台(对照对应 API 文件的混写点表)
-- [ ] 串口:没用 UART0;引脚经 pinmap/FPIOA;协议帧与模板一致;有失联保守动作
-- [ ] 阈值格式正确(MaixPy/CanMV image=LAB;cv_lite rgb888=RGB;cv2=BGR)
-- [ ] dual_buff 一帧延迟已按任务处理;曝光/白平衡策略已写明
-- [ ] 每条题面要求映射到 基础/发挥+验收动作+开关;基础闭环先于发挥
-- [ ] 性能数字标注来源;待核验项显式列出
-- [ ] K230 有完整清理链;首启有可观察输出
+## 交付自检(30 秒)
 
-## 参考文件索引
+- [ ] 平台 API 无混写(上表);K230 有 try/finally,MaixPy 用 need_exit
+- [ ] 检测结果过了 tracker 状态机;串口有丢失心跳;禁 UART0
+- [ ] CONFIG 集中+经验初值+现场标定项已标;有 FPS 打印
+- [ ] 阈值色彩空间对(image=LAB / cv_lite rgb888=RGB / cv2=BGR)
+- [ ] 性能数字区分实测/标称;官方查不到的 API 标"待核验"
 
-references/:platform-selection(选板)、maixpy-api-core(MaixPy 硬规则)、
-maixcam2-notes(2代差异)、maixcam-opencv-hybrid(cv2 混合)、k230-canmv-api
-(CanMV 硬规则)、k230-opencv(cv_lite)、yolo-deployment(三平台部署链)、
-nuedc-vision-topics(2017-2026 真题库)、vision-archetypes(原型路由)、
-nuedc-2026-outlook(26年展望)、debugging-playbook(调试与止损)。
-templates/:uart-protocol(默认协议)、task-intake(问询)、project-structure
-(工程三档)、field-checklist(赛场清单)。
+## 文件索引
 
-官方文档:MaixPy https://wiki.sipeed.com/maixpy/doc/zh/index.html ·
-庐山派 https://wiki.lckfb.com/zh-hans/lushan-pi-k230/ ·
-CanMV K230 https://www.kendryte.com/k230_canmv/zh/main/ ·
-嘉楠云训练 https://www.kendryte.com/zh/training/start · MaixHub https://maixhub.com
+**code/**(主资产):INDEX.md(组装口诀)· algorithms/(kalman/pid/tracker/
+geometry/line_roi)· maixcam/(打靶云台/矩形跟踪/巡线/uart_link)·
+k230/(cv_lite目标/PnP测距/YOLO/uart_link)
+**references/**:平台 API×4、OpenCV 策略×2、yolo-deployment、真题库、原型路由、
+26年展望、debugging-playbook
+**templates/**:uart-protocol(默认协议)、task-intake、project-structure、field-checklist
+
+官方文档:MaixPy wiki.sipeed.com/maixpy · 庐山派 wiki.lckfb.com/zh-hans/lushan-pi-k230 ·
+CanMV K230 kendryte.com/k230_canmv/zh/main · 嘉楠云训练 kendryte.com/zh/training/start
